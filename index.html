@@ -176,14 +176,30 @@ async function report(){const ks=[...files.keys()].filter(isH),pages=ks.filter(p
 for(const p of pages){const d=new DOMParser().parseFromString(await files.get(p).text(),'text/html');for(const a of d.querySelectorAll('a[href]')){const r=(a.getAttribute('href')||'').split(/[?#]/)[0];if(r&&res(p,r)!=null&&!linkTo(p,r)&&/(\.html?|\/|^[^.]*)$/i.test(r))miss.add(r)}}
 if(pages.length<2&&!miss.size&&!inner)return;
 modal(h('h2',{textContent:'Site imported'}),h('p',{textContent:pages.length+' page(s) found'+(inner?' + '+inner+' inside games/':'')+'. Switch pages with the Pages list on the left or the menu above the preview.'}),...(miss.size?[h('p',{textContent:miss.size+' linked page(s) are missing from what you imported: '+[...miss].slice(0,6).join(', ')+'. Import the whole site (ZIP or folder) to get them.'})]:[]))}
-async function detect(m){const dirs={};for(const p of m.keys())if(isH(p))(dirs[dir(p)]??=[]).push(p);const roots=[],found=[];
-for(const d of Object.keys(dirs).sort((a,b)=>a.length-b.length)){if(roots.some(r=>d.startsWith(r)))continue;const hs=dirs[d],main=hs.find(p=>/\/?(index|game|play|main)\.html?$/i.test(p))||(hs.length===1&&hs[0]),below=Object.keys(dirs).filter(x=>x!==d&&x.startsWith(d)).length;
-if(main&&below>1)continue;if(main){found.push([main,d,false]);if(d)roots.push(d)}else{const texts=await Promise.all(hs.map(p=>m.get(p).text()));hs.forEach((p,i)=>{if(!texts.some((t,j)=>j!==i&&t.includes(p.slice(d.length))))found.push([p,d,true,texts[i]])})}}
-for(const[p,d,loose,text]of found){const own=new Map;for(const[k,v]of m)if(k===p||(k.startsWith(d)&&(loose?!isH(k)&&text.includes(k.split('/').pop()):d||!isH(k))))own.set(k.slice(d.length),v);
+async function detect(m){const dirs={};for(const p of m.keys())if(isH(p))(dirs[dir(p)]??=[]).push(p);const roots=[],found=[],txt=new Map,T=async p=>{if(!txt.has(p))txt.set(p,await m.get(p).text());return txt.get(p)},bn=p=>p.split('/').pop(),isIdx=p=>/^index\.html?$/i.test(bn(p)),isMain=p=>/^(index|game|play|main)\.html?$/i.test(bn(p));
+for(const d of Object.keys(dirs).sort((a,b)=>a.length-b.length)){if(roots.some(r=>d.startsWith(r)))continue;
+const hs=dirs[d],below=Object.keys(dirs).filter(x=>x!==d&&x.startsWith(d)).length;
+if(hs.length===1&&isIdx(hs[0])&&below>1)continue;
+const texts=await Promise.all(hs.map(T));
+/* a portal index links to 3+ other pages of the folder: it is a menu, not a game */
+const portals=new Set(hs.filter((p,i)=>isIdx(p)&&hs.filter((q,j)=>j!==i&&texts[i].includes(bn(q))).length>=3));
+const cands=hs.filter(p=>!portals.has(p)),ct=cands.map(p=>txt.get(p));
+/* standalone = not linked from another page of the same folder */
+let std=cands.filter((p,i)=>!ct.some((t,j)=>j!==i&&t.includes(bn(p))));if(!std.length)std=cands;
+if(!std.length)continue;
+const loose=std.length>1||portals.size>0||below>1;
+if(!loose){found.push([std.find(isMain)||std[0],d,false]);roots.push(d)}
+else for(const p of std)found.push([p,d,true,await T(p)])}
+for(const[p,d,loose,text]of found){const own=new Map;
+if(loose){const sub=Object.keys(dirs).filter(x=>x!==d&&x.startsWith(d)),pool=[...m].filter(([k])=>k.startsWith(d)&&!isH(k)&&!sub.some(x=>k.startsWith(x)));own.set(p.slice(d.length),m.get(p));
+let hay=text.toLowerCase(),grow=true,n=0;
+while(grow&&n++<5){grow=false;for(const[k,v]of pool){const r=k.slice(d.length);if(own.has(r))continue;const b=bn(k).toLowerCase();if(hay.includes(b)||hay.includes(encodeURI(bn(k)).toLowerCase())){own.set(r,v);grow=true;if(/\.(js|css|json|svg|xml|txt)$/i.test(k)&&v.size<3e6)hay+='\n'+(await v.text()).toLowerCase()}}}}
+else for(const[k,v]of m)if(k.startsWith(d))own.set(k.slice(d.length),v);
 const name=(loose||!d?p.split('/').pop().replace(/\.\w+$/,''):d.split('/').at(-2)).replace(/[-_]+/g,' ').replace(/\b\w/g,c=>c.toUpperCase()),slug=name.toLowerCase().replace(/[^a-z0-9]+/g,'-')+'-'+Math.random().toString(36).slice(2,6);
 const cat=[['Puzzle',/puzzle|2048|match|sudoku|tetris/i],['Racing',/rac(e|ing)|car|drift/i],['Action',/shoot|fight|ninja|war|zombie/i],['Sports',/soccer|football|basket|golf/i]].find(c=>c[1].test(name))?.[0]||'Arcade';
 const sig=(await m.get(p).text())+[...own.values()].map(b=>b.size).sort();
 games.push({title:name,slug,cat,desc:'',entry:p.slice(d.length),own,sig,thumb:'',sel:true,done:false})}
+if(!found.length)return say('No game found in this import.');
 show(true);render();say(found.length+' games detected. Review them, then import.');save()}
 function crop(file,g){const img=new Image,u=URL.createObjectURL(file);img.onerror=()=>say('That image could not be opened.');img.onload=()=>{const c=h('canvas',{width:400,height:300}),x=c.getContext('2d');let z=1,ox=0,oy=0,last;const draw=()=>{const s=Math.max(400/img.width,300/img.height)*z,w=img.width*s,ht=img.height*s;ox=Math.max(400-w,Math.min(0,ox));oy=Math.max(300-ht,Math.min(0,oy));x.clearRect(0,0,400,300);x.drawImage(img,ox,oy,w,ht)};
 c.style.cssText='max-width:100%;touch-action:none;display:block';c.onpointerdown=e=>last=e;c.onpointerup=()=>last=null;c.onpointermove=e=>{if(last){ox+=e.clientX-last.clientX;oy+=e.clientY-last.clientY;last=e;draw()}};
